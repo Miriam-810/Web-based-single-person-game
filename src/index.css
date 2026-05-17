@@ -16,6 +16,8 @@
   --muted: #a7a9be;
   --paddle: #7f5af0;
   --glow: rgba(127, 90, 240, 0.35);
+  --game-width: 960px;
+  --game-height: 600px;
 }
 
 html,

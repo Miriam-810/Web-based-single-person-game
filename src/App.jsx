@@ -1,26 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
-const CANVAS_W = 480;
-const CANVAS_H = 640;
+const CANVAS_W = 960;
+const CANVAS_H = 600;
 const BALL_EMOJI = "⚽";
 
+const WALL_BOUNCE = 1.08;
+const MIN_WALL_SPEED = 6;
+
 const LEVELS = [
-  { target: 8, gravity: 0.38, bounceSpeed: 12, spinFactor: 9, ballRadius: 22 },
-  { target: 12, gravity: 0.42, bounceSpeed: 12.5, spinFactor: 10, ballRadius: 22 },
-  { target: 15, gravity: 0.46, bounceSpeed: 13, spinFactor: 10, ballRadius: 21 },
-  { target: 18, gravity: 0.5, bounceSpeed: 13.5, spinFactor: 11, ballRadius: 21 },
-  { target: 22, gravity: 0.55, bounceSpeed: 14, spinFactor: 11, ballRadius: 20 },
-  { target: 26, gravity: 0.6, bounceSpeed: 14.5, spinFactor: 12, ballRadius: 20 },
-  { target: 30, gravity: 0.66, bounceSpeed: 15, spinFactor: 12, ballRadius: 19 },
-  { target: 35, gravity: 0.72, bounceSpeed: 15.5, spinFactor: 13, ballRadius: 19 },
+  { target: 8, gravity: 0.28, bounceSpeed: 14, spinFactor: 11, ballRadius: 22 },
+  { target: 12, gravity: 0.32, bounceSpeed: 14.5, spinFactor: 12, ballRadius: 22 },
+  { target: 15, gravity: 0.36, bounceSpeed: 15, spinFactor: 12, ballRadius: 21 },
+  { target: 18, gravity: 0.4, bounceSpeed: 15.5, spinFactor: 13, ballRadius: 21 },
+  { target: 22, gravity: 0.44, bounceSpeed: 16, spinFactor: 13, ballRadius: 20 },
+  { target: 26, gravity: 0.48, bounceSpeed: 16.5, spinFactor: 14, ballRadius: 20 },
+  { target: 30, gravity: 0.52, bounceSpeed: 17, spinFactor: 14, ballRadius: 19 },
+  { target: 35, gravity: 0.56, bounceSpeed: 17.5, spinFactor: 15, ballRadius: 19 },
 ];
 
 const PADDLE = {
-  width: 100,
-  height: 14,
-  y: CANVAS_H - 40,
-  speed: 10,
+  width: 140,
+  height: 16,
+  y: CANVAS_H - 48,
+  speed: 14,
 };
 
 const INITIAL_OVERLAY = {
@@ -54,9 +57,6 @@ function createInitialEngine() {
     paddleX: CANVAS_W / 2 - PADDLE.width / 2,
     keys: { left: false, right: false },
     lastTime: 0,
-    flashAlpha: 0,
-    flashColor: [107, 203, 119],
-    levelCompleteTimer: 0,
   };
 }
 
@@ -64,6 +64,7 @@ export default function App() {
   const canvasRef = useRef(null);
   const engineRef = useRef(createInitialEngine());
   const rafRef = useRef(0);
+  const toastTimerRef = useRef(0);
 
   const [level, setLevel] = useState(1);
   const [score, setScore] = useState(0);
@@ -71,6 +72,7 @@ export default function App() {
   const [target, setTarget] = useState(8);
   const [progress, setProgress] = useState(0);
   const [overlay, setOverlay] = useState(INITIAL_OVERLAY);
+  const [levelToast, setLevelToast] = useState(null);
 
   const syncHUD = useCallback(() => {
     const e = engineRef.current;
@@ -97,8 +99,8 @@ export default function App() {
     e.ball = {
       x: CANVAS_W / 2,
       y: CANVAS_H * 0.35,
-      vx: dir * 5,
-      vy: -cfg.bounceSpeed * 0.7,
+      vx: dir * 8,
+      vy: -cfg.bounceSpeed * 0.85,
       r: cfg.ballRadius,
     };
   }, []);
@@ -115,35 +117,37 @@ export default function App() {
     syncHUD();
   }, [syncHUD]);
 
+  const showLevelToast = useCallback((text) => {
+    setLevelToast(text);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setLevelToast(null), 2200);
+  }, []);
+
   const completeLevel = useCallback(() => {
     const e = engineRef.current;
-    e.state = "levelComplete";
-    e.levelCompleteTimer = 1800;
     e.score += 50 + e.levelIndex * 20;
-    syncHUD();
-  }, [syncHUD]);
-
-  const advanceLevel = useCallback(() => {
-    const e = engineRef.current;
     e.levelIndex++;
+    e.bouncesThisLevel = 0;
+
     if (e.levelIndex >= LEVELS.length) {
       e.state = "victory";
+      e.ball = null;
       showOverlay(
         "恭喜通關！",
         `你完成了所有關卡！<br />最終得分：<strong>${e.score}</strong>`,
         "再玩一次"
       );
+      syncHUD();
       return;
     }
-    startLevel();
-    e.state = "playing";
-  }, [showOverlay, startLevel]);
+
+    showLevelToast(`第 ${e.levelIndex + 1} 關！`);
+    syncHUD();
+  }, [showOverlay, syncHUD, showLevelToast]);
 
   const loseLife = useCallback(() => {
     const e = engineRef.current;
     e.lives--;
-    e.flashAlpha = 0.35;
-    e.flashColor = [255, 107, 107];
     syncHUD();
 
     if (e.lives <= 0) {
@@ -159,12 +163,10 @@ export default function App() {
     }
   }, [showOverlay, syncHUD, initBall]);
 
-  const onBounce = useCallback(() => {
+  const onPaddleBounce = useCallback(() => {
     const e = engineRef.current;
     e.score += 10 + e.levelIndex * 2;
     e.bouncesThisLevel++;
-    e.flashAlpha = 0.2;
-    e.flashColor = [107, 203, 119];
     syncHUD();
 
     const cfg = getLevelConfig(e.levelIndex);
@@ -189,7 +191,7 @@ export default function App() {
 
     const setPaddleFromClientX = (clientX) => {
       const e = engineRef.current;
-      if (e.state !== "playing" && e.state !== "levelComplete") return;
+      if (e.state !== "playing") return;
       const rect = canvas.getBoundingClientRect();
       const scaleX = CANVAS_W / rect.width;
       const x = (clientX - rect.left) * scaleX;
@@ -231,15 +233,15 @@ export default function App() {
 
       if (b.x - b.r < 0) {
         b.x = b.r;
-        b.vx = Math.abs(b.vx);
+        b.vx = Math.max(Math.abs(b.vx) * WALL_BOUNCE, MIN_WALL_SPEED);
       } else if (b.x + b.r > CANVAS_W) {
         b.x = CANVAS_W - b.r;
-        b.vx = -Math.abs(b.vx);
+        b.vx = -Math.max(Math.abs(b.vx) * WALL_BOUNCE, MIN_WALL_SPEED);
       }
 
       if (b.y - b.r < 0) {
         b.y = b.r;
-        b.vy = Math.abs(b.vy);
+        b.vy = Math.max(Math.abs(b.vy) * WALL_BOUNCE, cfg.bounceSpeed * 0.5);
       }
 
       const paddleTop = PADDLE.y;
@@ -257,8 +259,8 @@ export default function App() {
         const hitPos = (b.x - (e.paddleX + PADDLE.width / 2)) / (PADDLE.width / 2);
         b.vy = -cfg.bounceSpeed;
         b.vx += hitPos * cfg.spinFactor;
-        b.vx = Math.max(-14, Math.min(14, b.vx));
-        onBounce();
+        b.vx = Math.max(-20, Math.min(20, b.vx));
+        onPaddleBounce();
       }
 
       if (b.y - b.r > CANVAS_H) {
@@ -276,12 +278,6 @@ export default function App() {
         ctx.moveTo(0, y);
         ctx.lineTo(CANVAS_W, y);
         ctx.stroke();
-      }
-      if (e.flashAlpha > 0) {
-        const [r, g, b] = e.flashColor;
-        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${e.flashAlpha})`;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-        e.flashAlpha -= 0.04;
       }
     };
 
@@ -307,21 +303,6 @@ export default function App() {
       ctx.fillText(BALL_EMOJI, b.x, b.y);
     };
 
-    const drawLevelBanner = (e) => {
-      if (e.state !== "levelComplete") return;
-      ctx.save();
-      ctx.fillStyle = "rgba(0,0,0,0.5)";
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#ffd93d";
-      ctx.font = "900 36px 'Noto Sans TC', sans-serif";
-      ctx.fillText(`第 ${e.levelIndex + 1} 關完成！`, CANVAS_W / 2, CANVAS_H / 2 - 10);
-      ctx.fillStyle = "#a7a9be";
-      ctx.font = "400 16px 'Noto Sans TC', sans-serif";
-      ctx.fillText("準備下一關…", CANVAS_W / 2, CANVAS_H / 2 + 28);
-      ctx.restore();
-    };
-
     const loop = (now) => {
       const e = engineRef.current;
       const dt = Math.min((now - e.lastTime) / 1000, 0.05);
@@ -332,15 +313,11 @@ export default function App() {
         if (e.keys.right) e.paddleX += PADDLE.speed;
         e.paddleX = Math.max(0, Math.min(CANVAS_W - PADDLE.width, e.paddleX));
         updatePhysics(e, dt);
-      } else if (e.state === "levelComplete") {
-        e.levelCompleteTimer -= dt * 1000;
-        if (e.levelCompleteTimer <= 0) advanceLevel();
       }
 
       drawBackground(e);
       if (e.ball) drawBall(e.ball);
       drawPaddle(e);
-      drawLevelBanner(e);
 
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -355,7 +332,9 @@ export default function App() {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keyup", onKeyUp);
     };
-  }, [onBounce, loseLife, advanceLevel]);
+  }, [onPaddleBounce, loseLife]);
+
+  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
   const livesDisplay = "❤️".repeat(lives) + "🖤".repeat(3 - lives);
 
@@ -386,6 +365,8 @@ export default function App() {
         <p className="progress-hint">
           本關目標：彈 <span>{target}</span> 次
         </p>
+
+        {levelToast && <p className="level-toast">{levelToast}</p>}
 
         <canvas
           ref={canvasRef}
